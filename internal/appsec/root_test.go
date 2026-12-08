@@ -341,6 +341,24 @@ func TestNormalizeRequestTarget(t *testing.T) {
 			want: "/",
 		},
 		{
+			// Site root: scheme + authority + bare "/". Distinct from the case
+			// above, which has no path at all, and this is the shape a browser
+			// sends for ordinary navigation, so it is worth pinning explicitly.
+			name: "absolute form with bare trailing slash becomes slash",
+			raw:  "https://example.com/",
+			want: "/",
+		},
+		{
+			name: "absolute form with bare trailing slash and port becomes slash",
+			raw:  "https://example.com:8443/",
+			want: "/",
+		},
+		{
+			name: "absolute form with bare trailing slash keeps query",
+			raw:  "http://example.com/?file_id=42",
+			want: "/?file_id=42",
+		},
+		{
 			name: "absolute form without path keeps query",
 			raw:  "https://example.com?q=1",
 			want: "/?q=1",
