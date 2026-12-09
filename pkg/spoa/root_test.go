@@ -894,3 +894,38 @@ func TestTrustedChallengeClientIP(t *testing.T) {
 		assert.Empty(t, got)
 	})
 }
+
+func TestBuildAppSecRequest_CarriesPathAndQueryForTargetRebuilding(t *testing.T) {
+	// HAProxy sends url, path and query as separate args. The appsec layer needs
+	// path and query to rebuild an origin-form target on HTTP/2, where an absolute
+	// url comes from an upstream hop and crowdsec >= 1.8.3 rejects it.
+	d := &HTTPMessageData{
+		URL:     ptr.Of("https://cloud.example.com/remote.php/dav/files/alice/?file_id=42"),
+		Path:    ptr.Of("/remote.php/dav/files/alice/"),
+		Query:   ptr.Of("file_id=42"),
+		Version: ptr.Of("HTTP/2.0"),
+		Method:  ptr.Of(http.MethodGet),
+	}
+
+	req := d.buildAppSecRequest()
+
+	assert.Equal(t, "https://cloud.example.com/remote.php/dav/files/alice/?file_id=42", req.URL)
+	assert.Equal(t, "/remote.php/dav/files/alice/", req.Path)
+	assert.Equal(t, "file_id=42", req.Query)
+	assert.Equal(t, "HTTP/2.0", req.Version)
+}
+
+func TestBuildAppSecRequest_OmitsAbsentPathAndQuery(t *testing.T) {
+	// An older SPOE arg set may not send path or query. Leave them empty so the
+	// appsec layer keeps the url instead of building a target from nothing.
+	d := &HTTPMessageData{
+		URL:     ptr.Of("/remote.php/dav"),
+		Version: ptr.Of("HTTP/1.1"),
+	}
+
+	req := d.buildAppSecRequest()
+
+	assert.Equal(t, "/remote.php/dav", req.URL)
+	assert.Empty(t, req.Path)
+	assert.Empty(t, req.Query)
+}

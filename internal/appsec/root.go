@@ -8,7 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +46,8 @@ type AppSecRequest struct {
 	Host      string
 	Method    string
 	URL       string
+	Path      string
+	Query     string
 	RemoteIP  string
 	UserAgent string
 	Version   string
@@ -226,12 +228,13 @@ func (a *AppSec) createAppSecRequest(req *AppSecRequest) (*http.Request, error) 
 	}
 
 	// Now override with our trusted CrowdSec headers
-	target := normalizeRequestTarget(req.URL)
+	target := appsecRequestTarget(req)
 	if target != req.URL {
 		a.logger.WithFields(log.Fields{
 			"original_target": req.URL,
-			"origin_form":     target,
-		}).Debug("Normalized absolute-form request target for AppSec")
+			"sent_target":     target,
+			"http_version":    req.Version,
+		}).Debug("Rebuilt AppSec request target from path/query")
 	}
 
 	httpReq.Header.Set("X-Crowdsec-Appsec-Ip", req.RemoteIP)
@@ -299,47 +302,51 @@ func (a *AppSec) processAppSecResponse(statusCode int, body []byte) (remediation
 	}
 }
 
-// normalizeRequestTarget rewrites an absolute-form request target
-// ("https://host/path?q=1") into the origin-form ("/path?q=1") that AppSec
-// expects.
+// appsecRequestTarget returns the request target to send to AppSec.
 //
-// HAProxy's %[url] is the request target exactly as the client sent it, and
-// RFC 9112 section 3.2.2 permits a client to use absolute form. crowdsec 1.8.3
-// tightened the AppSec request-target parser to reject a scheme, which surfaces
-// as a "malformed_uri" protocol error that drops the request and applies
-// remediation. Normalizing here keeps the bouncer compatible with every crowdsec
-// version while leaving the WAF's smuggling protection intact.
+// %[url] is the request target as the client sent it, so its shape depends on
+// the protocol. HTTP/1 permits absolute form, and a client that sends it means
+// something, so pass it through for AppSec to judge. HTTP/2 and HTTP/3 cannot
+// carry absolute form, because RFC 9113 section 8.3.1 requires :path to be
+// origin-form. An absolute %[url] on those connections comes from an upstream
+// hop, so rebuild the target from %[path] and %[query].
 //
-// Only a scheme-prefixed, hierarchical URL is rewritten. Every other form is
-// returned untouched so AppSec judges it on its own merits: origin-form, "*" for
-// OPTIONS, authority-relative "//host/path" (whose host must not be dropped), and
-// genuinely malformed input alike.
-func normalizeRequestTarget(raw string) string {
+// %[query] excludes the leading "?". Add it here, and do not double it when a
+// caller already supplied one.
+func appsecRequestTarget(req *AppSecRequest) string {
+	if httpMajorVersion(req.Version) < 2 || req.Path == "" {
+		return req.URL
+	}
+
+	switch {
+	case req.Query == "":
+		return req.Path
+	case strings.HasPrefix(req.Query, "?"):
+		return req.Path + req.Query
+	default:
+		return req.Path + "?" + req.Query
+	}
+}
+
+// httpMajorVersion reports the major version of a SPOE "version" value such as
+// "HTTP/2.0" or "1.1". It returns 0 for a missing or unknown value, so callers
+// fall back to the HTTP/1 behavior.
+func httpMajorVersion(raw string) int {
 	if raw == "" {
-		return raw
+		return 0
 	}
 
-	// ParseRequestURI, not Parse: it is what net/http uses for a request target,
-	// so "//host/path" stays a path instead of silently losing its authority, and
-	// '#' is kept in the path rather than treated as a fragment delimiter. This
-	// mirrors how crowdsec parses the value, keeping our decision aligned with
-	// theirs.
-	parsed, err := url.ParseRequestURI(raw)
+	normalized := normalizeHTTPVersion(raw)
+	if normalized == "" {
+		return 0
+	}
+
+	major, err := strconv.Atoi(normalized[:1])
 	if err != nil {
-		return raw
+		return 0
 	}
 
-	// An empty scheme means the target is already origin-form. A non-empty Opaque
-	// means "scheme:rest" rather than "scheme://authority/path" (for example
-	// "host:80"), where stripping the "scheme" would fabricate a path, so both
-	// are passed through unchanged.
-	if parsed.Scheme == "" || parsed.Opaque != "" {
-		return raw
-	}
-
-	// RequestURI re-encodes path and query without the scheme or authority, and
-	// normalizes an empty path to "/" as RFC 9112 requires.
-	return parsed.RequestURI()
+	return major
 }
 
 func normalizeHTTPVersion(raw string) string {

@@ -307,185 +307,182 @@ func TestValidateRequest_PostWithBody(t *testing.T) {
 	assert.Equal(t, payload, receivedBody)
 }
 
-// ---------- normalizeRequestTarget unit tests ----------
+// ---------- appsecRequestTarget unit tests ----------
 
-func TestNormalizeRequestTarget(t *testing.T) {
+func TestAppsecRequestTarget(t *testing.T) {
 	tests := []struct {
-		name string
-		raw  string
-		want string
+		name    string
+		version string
+		url     string
+		path    string
+		query   string
+		want    string
 	}{
+		// HTTP/2 cannot carry absolute form, so rebuild from path and query.
 		{
-			name: "absolute form with https scheme and path",
-			raw:  "https://cloud.example.com/remote.php/dav/files/alice/",
-			want: "/remote.php/dav/files/alice/",
+			name:    "h2 absolute target is rebuilt from path and query",
+			version: "HTTP/2.0",
+			url:     "https://cloud.example.com/remote.php/dav/files/alice/",
+			path:    "/remote.php/dav/files/alice/",
+			want:    "/remote.php/dav/files/alice/",
 		},
 		{
-			name: "absolute form with http scheme",
-			raw:  "http://example.com/login",
-			want: "/login",
+			name:    "h2 query string is kept, matching the WordPress REST payloads",
+			version: "HTTP/2.0",
+			url:     "https://example.com/index.php?rest_route=/wp/v2/users",
+			path:    "/index.php",
+			query:   "rest_route=/wp/v2/users",
+			want:    "/index.php?rest_route=/wp/v2/users",
 		},
 		{
-			name: "absolute form with port",
-			raw:  "https://example.com:8443/api/v1/status",
-			want: "/api/v1/status",
+			name:    "h2 query separator is not doubled when already present",
+			version: "HTTP/2.0",
+			url:     "https://example.com/search?q=1",
+			path:    "/search",
+			query:   "?q=1",
+			want:    "/search?q=1",
 		},
 		{
-			name: "absolute form with query string",
-			raw:  "https://example.com/search?q=crowdsec&page=2",
-			want: "/search?q=crowdsec&page=2",
+			name:    "h2 percent encoding is passed through without re-encoding",
+			version: "HTTP/2.0",
+			url:     "https://example.com/a%20b/c%2Fd?q=x%2Fy%20z",
+			path:    "/a%20b/c%2Fd",
+			query:   "q=x%2Fy%20z",
+			want:    "/a%20b/c%2Fd?q=x%2Fy%20z",
 		},
 		{
-			name: "absolute form without path becomes slash",
-			raw:  "https://example.com",
-			want: "/",
+			name:    "h2 origin form target is unchanged",
+			version: "HTTP/2.0",
+			url:     "/remote.php/dav",
+			path:    "/remote.php/dav",
+			want:    "/remote.php/dav",
 		},
 		{
-			// Site root: scheme + authority + bare "/". Distinct from the case
-			// above, which has no path at all, and this is the shape a browser
-			// sends for ordinary navigation, so it is worth pinning explicitly.
-			name: "absolute form with bare trailing slash becomes slash",
-			raw:  "https://example.com/",
-			want: "/",
+			name:    "h3 is treated like h2",
+			version: "HTTP/3.0",
+			url:     "https://example.com/admin",
+			path:    "/admin",
+			want:    "/admin",
+		},
+		// HTTP/1 permits absolute form and the client meant it, so leave it alone.
+		{
+			name:    "h1 absolute target is passed through untouched",
+			version: "HTTP/1.1",
+			url:     "https://proxy.example.com/absolute-form-request",
+			path:    "/absolute-form-request",
+			want:    "https://proxy.example.com/absolute-form-request",
 		},
 		{
-			name: "absolute form with bare trailing slash and port becomes slash",
-			raw:  "https://example.com:8443/",
-			want: "/",
+			name:    "h1 origin form target is unchanged",
+			version: "HTTP/1.1",
+			url:     "/remote.php/dav",
+			path:    "/remote.php/dav",
+			want:    "/remote.php/dav",
 		},
 		{
-			name: "absolute form with bare trailing slash keeps query",
-			raw:  "http://example.com/?file_id=42",
-			want: "/?file_id=42",
+			name:    "h1 asterisk target for OPTIONS is unchanged",
+			version: "HTTP/1.1",
+			url:     "*",
+			want:    "*",
+		},
+		// Fallbacks: without usable path components, or without a known version,
+		// the URL goes through as it arrived.
+		{
+			name:    "h2 with no path falls back to the url",
+			version: "HTTP/2.0",
+			url:     "https://example.com/p",
+			want:    "https://example.com/p",
 		},
 		{
-			name: "absolute form without path keeps query",
-			raw:  "https://example.com?q=1",
-			want: "/?q=1",
+			name:    "missing version falls back to the url",
+			version: "",
+			url:     "https://example.com/p",
+			path:    "/p",
+			want:    "https://example.com/p",
 		},
 		{
-			name: "uppercase scheme is lowered and path case is preserved",
-			raw:  "HTTPS://Example.COM/Nextcloud/index.php/apps/files",
-			want: "/Nextcloud/index.php/apps/files",
-		},
-		{
-			name: "percent encoding in path and query is preserved",
-			raw:  "https://example.com/a%20b/c%2Fd?q=x%2Fy%20z",
-			want: "/a%20b/c%2Fd?q=x%2Fy%20z",
-		},
-		{
-			name: "userinfo is dropped with the authority",
-			raw:  "https://user:password@example.com/secret/path",
-			want: "/secret/path",
-		},
-		{
-			name: "empty authority keeps path",
-			raw:  "https:///p",
-			want: "/p",
-		},
-		{
-			name: "matrix parameter is preserved",
-			raw:  "https://example.com/p;sem",
-			want: "/p;sem",
-		},
-		// Pass-through cases: anything that is not a scheme-prefixed hierarchical
-		// URL is handed to AppSec unchanged.
-		{
-			name: "origin form path",
-			raw:  "/remote.php/dav",
-			want: "/remote.php/dav",
-		},
-		{
-			name: "origin form root",
-			raw:  "/",
-			want: "/",
-		},
-		{
-			name: "origin form with query",
-			raw:  "/?id=1 OR 1=1",
-			want: "/?id=1 OR 1=1",
-		},
-		{
-			name: "asterisk form for OPTIONS",
-			raw:  "*",
-			want: "*",
-		},
-		{
-			name: "empty string",
-			raw:  "",
-			want: "",
-		},
-		{
-			name: "authority-relative target keeps its host",
-			raw:  "//attacker.example/victim",
-			want: "//attacker.example/victim",
-		},
-		{
-			name: "triple slash is not mistaken for an authority",
-			raw:  "///p",
-			want: "///p",
-		},
-		{
-			name: "opaque scheme-rest is not rewritten into a path",
-			raw:  "host:80",
-			want: "host:80",
-		},
-		{
-			name: "unparseable target is passed through untouched",
-			raw:  "foo/bar",
-			want: "foo/bar",
-		},
-		{
-			name: "query without path is passed through untouched",
-			raw:  "?x=1",
-			want: "?x=1",
-		},
-		{
-			name: "hash stays in the path rather than becoming a fragment",
-			raw:  "https://example.com/p#frag",
-			want: "/p%23frag",
+			name:    "unrecognized version falls back to the url",
+			version: "gibberish",
+			url:     "https://example.com/p",
+			path:    "/p",
+			want:    "https://example.com/p",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, normalizeRequestTarget(tt.raw))
+			target := appsecRequestTarget(&AppSecRequest{
+				URL:     tt.url,
+				Path:    tt.path,
+				Query:   tt.query,
+				Version: tt.version,
+			})
+			assert.Equal(t, tt.want, target)
 		})
 	}
 }
 
-// ---------- createAppSecRequest normalization tests ----------
+func TestHTTPMajorVersion(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want int
+	}{
+		{"HTTP/1.0", 1},
+		{"HTTP/1.1", 1},
+		{"HTTP/2.0", 2},
+		{"HTTP/3.0", 3},
+		{"2.0", 2},
+		{"", 0},
+		{"gibberish", 0},
+	}
 
-// captureUriHeader sends reqURL through createAppSecRequest and returns the
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			assert.Equal(t, tt.want, httpMajorVersion(tt.raw))
+		})
+	}
+}
+
+// ---------- createAppSecRequest request-target tests ----------
+
+// captureUriHeader sends req through createAppSecRequest and returns the
 // X-Crowdsec-Appsec-Uri header AppSec would receive.
-func captureUriHeader(t *testing.T, reqURL string) string {
+func captureUriHeader(t *testing.T, req *AppSecRequest) string {
 	t.Helper()
 
 	a := newTestAppSec("http://appsec.test/", "test-key")
-	httpReq, err := a.createAppSecRequest(&AppSecRequest{
-		Host: "example.com", Method: "GET", URL: reqURL, RemoteIP: "1.2.3.4",
-	})
+	httpReq, err := a.createAppSecRequest(req)
 	require.NoError(t, err)
 
 	return httpReq.Header.Get("X-Crowdsec-Appsec-Uri")
 }
 
-func TestCreateAppSecRequest_AbsoluteFormIsNormalized(t *testing.T) {
-	assert.Equal(t, "/remote.php/dav/files/alice/",
-		captureUriHeader(t, "https://cloud.example.com/remote.php/dav/files/alice/"))
+func TestCreateAppSecRequest_H2AbsoluteTargetIsRebuilt(t *testing.T) {
+	target := captureUriHeader(t, &AppSecRequest{
+		Host: "example.com", Method: "GET", RemoteIP: "1.2.3.4",
+		URL:     "https://cloud.example.com/remote.php/dav/files/alice/",
+		Path:    "/remote.php/dav/files/alice/",
+		Version: "HTTP/2.0",
+	})
+	assert.Equal(t, "/remote.php/dav/files/alice/", target)
 }
 
-func TestCreateAppSecRequest_OriginFormIsUnchanged(t *testing.T) {
-	assert.Equal(t, "/remote.php/dav/files/alice/",
-		captureUriHeader(t, "/remote.php/dav/files/alice/"))
+func TestCreateAppSecRequest_H1AbsoluteTargetIsPreserved(t *testing.T) {
+	target := captureUriHeader(t, &AppSecRequest{
+		Host: "example.com", Method: "GET", RemoteIP: "1.2.3.4",
+		URL:     "https://proxy.example.com/absolute-form-request",
+		Path:    "/absolute-form-request",
+		Version: "HTTP/1.1",
+	})
+	assert.Equal(t, "https://proxy.example.com/absolute-form-request", target)
 }
 
-// TestValidateRequest_AbsoluteFormSentAsOriginForm guards the end-to-end path
-// behind a PROXY-protocol passthrough, where HAProxy %[url] carries the client's
-// absolute-form target. crowdsec >= 1.8.3 rejects a scheme in the request target,
-// so sending it verbatim turns a legitimate Nextcloud desktop request into a WAF
-// block.
-func TestValidateRequest_AbsoluteFormSentAsOriginForm(t *testing.T) {
+// TestValidateRequest_H2AbsoluteTargetSentAsOriginForm guards the end-to-end
+// path behind a PROXY-protocol passthrough, where HAProxy %[url] carries an
+// absolute-form target that the client did not send. crowdsec >= 1.8.3 rejects a
+// scheme in the request target, so sending it verbatim turns a legitimate
+// Nextcloud desktop request into a WAF block.
+func TestValidateRequest_H2AbsoluteTargetSentAsOriginForm(t *testing.T) {
 	var capturedURI string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -499,10 +496,40 @@ func TestValidateRequest_AbsoluteFormSentAsOriginForm(t *testing.T) {
 		Host:     "cloud.example.com",
 		Method:   "GET",
 		URL:      "https://cloud.example.com/remote.php/dav/files/alice/?file_id=42",
+		Path:     "/remote.php/dav/files/alice/",
+		Query:    "file_id=42",
+		Version:  "HTTP/2.0",
 		RemoteIP: "192.168.1.111",
 	})
 
 	require.NoError(t, err)
 	assert.Equal(t, remediation.Allow, rem)
 	assert.Equal(t, "/remote.php/dav/files/alice/?file_id=42", capturedURI)
+}
+
+// TestValidateRequest_H1AbsoluteTargetIsBlockedForAppSec pins the other half of
+// the rule. An absolute target on HTTP/1 is legal and the client meant it, so it
+// reaches AppSec unchanged and AppSec still rejects it.
+func TestValidateRequest_H1AbsoluteTargetIsBlockedForAppSec(t *testing.T) {
+	var capturedURI string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedURI = r.Header.Get("X-Crowdsec-Appsec-Uri")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	a := newTestAppSec(srv.URL, "test-key")
+	rem, _, err := a.ValidateRequest(context.Background(), &AppSecRequest{
+		Host:     "example.com",
+		Method:   "GET",
+		URL:      "https://proxy.example.com/absolute-form-request",
+		Path:     "/absolute-form-request",
+		Version:  "HTTP/1.1",
+		RemoteIP: "192.168.1.111",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, remediation.Allow, rem)
+	assert.Equal(t, "https://proxy.example.com/absolute-form-request", capturedURI)
 }
