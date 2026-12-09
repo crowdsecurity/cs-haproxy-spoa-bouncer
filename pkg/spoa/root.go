@@ -1064,6 +1064,12 @@ func (d *HTTPMessageData) buildAppSecRequest() *appsec.AppSecRequest {
 	if d.URL != nil {
 		req.URL = *d.URL
 	}
+	if d.Path != nil {
+		req.Path = *d.Path
+	}
+	if d.Query != nil {
+		req.Query = *d.Query
+	}
 	if d.Version != nil {
 		req.Version = *d.Version
 	}
