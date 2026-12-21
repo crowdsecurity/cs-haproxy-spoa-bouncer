@@ -63,7 +63,7 @@ local function init()
 
     if BAN_TEMPLATE_PATH == nil then
         runtime.logger.warning("CROWDSEC_BAN_TEMPLATE_PATH env is not set trying default")
-        BAN_TEMPLATE_PATH =  "/var/lib/crowdsec-haproxy-spoa-bouncer/html/ban.html"
+        BAN_TEMPLATE_PATH =  "/var/lib/crowdsec-haproxy-spoa-bouncer/html/lua/ban.html"
         if not utils.file_exist(BAN_TEMPLATE_PATH) then
             runtime.logger.error("Default ban template not found at " .. BAN_TEMPLATE_PATH)
             return
@@ -74,7 +74,7 @@ local function init()
 
     if CAPTCHA_TEMPLATE_PATH == nil then
         runtime.logger.warning("CROWDSEC_CAPTCHA_TEMPLATE_PATH env is not set using default")
-        CAPTCHA_TEMPLATE_PATH = "/var/lib/crowdsec-haproxy-spoa-bouncer/html/captcha.html"
+        CAPTCHA_TEMPLATE_PATH = "/var/lib/crowdsec-haproxy-spoa-bouncer/html/lua/captcha.html"
         if not utils.file_exist(CAPTCHA_TEMPLATE_PATH) then
             runtime.logger.error("Default captcha template not found at " .. CAPTCHA_TEMPLATE_PATH)
             return
