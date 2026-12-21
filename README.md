@@ -111,7 +111,7 @@ frontend www
     acl html_rejected req.hdr(Accept) -m reg -i "text/html[[:space:]]*;[[:space:]]*q=0(\.0+)?([,[:space:]]|$)"
 
     acl has_contact_url var(txn.crowdsec.contact_us_url) -m found
-    acl empty_contact_url var(txn.crowdsec.contact_us_url) -m str ""
+    acl empty_contact_url var(txn.crowdsec.contact_us_url) -m len 0
 
     http-request return status 200 content-type "text/html; charset=utf-8" hdr Cache-Control "no-cache, no-store" lf-file /var/lib/crowdsec-haproxy-spoa-bouncer/html/captcha.html if { var(txn.crowdsec.remediation) -m str "captcha" } render_html !html_rejected
     http-request return status 403 content-type "text/html; charset=utf-8" hdr Cache-Control "no-cache, no-store" lf-file /var/lib/crowdsec-haproxy-spoa-bouncer/html/ban-with-contact.html if { var(txn.crowdsec.remediation) -m str "ban" } render_html !html_rejected has_contact_url !empty_contact_url
